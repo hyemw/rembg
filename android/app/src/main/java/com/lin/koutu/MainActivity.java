@@ -64,6 +64,13 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
+ * v3.2.0：主页证件照大卡下加「常用用途」网格（身份证/驾驶证/简历/护照港澳 +
+ * 一寸/二寸/小二寸），点入预选尺寸与推荐底色；制作页尺寸加驾驶证 260×378，
+ * 共 6 个两行等宽 3+3。
+ * v3.1.0：主页品牌区（深蓝渐变+红白蓝示例图）+ 证件照大卡 + 彩色小卡，字体行高 1.5 防裁切。
+ * v3.0.0：三层结构重构——主页用途菜单（证件照/换底色/抠图透明底/6寸排版）/
+ * 制作页简化（无模型名无开关）/ 设置后台（主模型+边缘两模型+开关+存放管理）；
+ * 改名「红白蓝证件照」；边缘只留 small/base distinctions，composition 遗留可删。
  * v2.0.0：边缘模型选择移到主界面「边缘处理」区（ViTMatte 开关下方 3 行），
  * 设置只做模型存放管理（已安装/删除/文件夹/复制路径/手动放入指引）。
  * v1.9.0：设置「打开文件夹」打开空白修复——根因：迁移只搬旧目录
@@ -73,7 +80,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 修复：迁移/打开前把缓存+旧目录模型全部同步进 SAF 并校验；打开前报路径+模型数；
  * intent 带 ClipData 授权，无处理者回退系统文件夹选择器定位该目录；复制真实路径。
  * v1.7.0：打开文件夹失效修复——Android/data 受限 intent 直达不了，模型目录改 SAF
- * 用户选定文件夹（建议 Download/Lin抠图/models），持久授权，打开/手动放入/删除都走该目录；
+ * 用户选定文件夹（建议 Download/红白蓝证件照/models），持久授权，打开/手动放入/删除都走该目录；
  * 推理用本地缓存副本（按需从 SAF 同步，只留当前分割+当前边缘模型，防双份占满）。
  * ViTMatte 3 个 checkpoint 进设置可选可下载；勾选才下载，未下载开关默认关、不预下载。
  * v1.6.0：布局等宽修复；模型区只显示 3 个分割模型，删除/路径/手动放入移到设置。
@@ -101,7 +108,7 @@ public class MainActivity extends Activity {
         public void run() {
             if (stageStartMs > 0) {
                 long s = (System.currentTimeMillis() - stageStartMs) / 1000;
-                status.setText(stageText + (s >= 2 ? "（已用 " + s + " 秒）" : ""));
+                if (status != null) status.setText(stageText + (s >= 2 ? "（已用 " + s + " 秒）" : ""));
                 ui.postDelayed(this, 1000);
             }
         }
@@ -118,10 +125,17 @@ public class MainActivity extends Activity {
     private int[] postAlphaCache; private int[] postAlphaSrc;
     private int[] vitAlphaCache; private int[] vitAlphaSrc; private String vitAlphaVariant;
     private TextView vitNote; private LinearLayout vitListMain;
-    private final TextView[] vitSubs = new TextView[3];
+    private final TextView[] vitSubs = new TextView[2];
     private volatile String vitDownloadingVariant; private volatile int vitDownloadPct = -1;
     private Switch deconSw, vitSw, alphaSw, onlyMaskSw, postSw;
+    // v3.0.0 三层结构：主页用途菜单 / 制作页 / 设置后台。开关状态用字段存，
+    // 设置页的 Switch 只是编辑入口，流水线读字段（制作页不出现模型与开关）。
+    private int mode = 0; // 0证件照 1换底色 2抠图透明底 3六寸排版
+    private boolean onHome = true;
+    private boolean vitOn = true, deconOn = true, postOn = false, alphaOn = false, onlyMaskOn = false;
+    private static final String[] MODE_TITLES = {"证件照", "换底色", "抠图透明底", "6寸排版打印"};
     private Uri originalUri;
+    private String presetNote = ""; // 主页常用用途点入时的预选提示（制作页状态栏显示）
     private int bgIndex = 0;        // 0透明 1白 2蓝 3红
     private int viewIndex = 0;      // 0抠图 1原图
     private int idIndex = 0;
@@ -178,6 +192,8 @@ public class MainActivity extends Activity {
                 if (perm.getUri().equals(u) && perm.isWritePermission()) safTreeUri = u;
         }
         if (modelIndex == 0) modelIndex = 1;
+        vitOn = prefs.getBoolean("vitOn", true);
+        postOn = prefs.getBoolean("postOn", false);
         buildUi();
         refreshModelList();
         migrateModelsAsync();
@@ -186,7 +202,7 @@ public class MainActivity extends Activity {
             setStatus("上次运行异常退出，日志已保存（crash.log " + crashLog.length()
                 + " 字节）。选图即可抠图，图片全程本地处理。");
         else
-            setStatus("选图即可抠图。默认 BiRefNet-Lite 未下载时点 ↓ 下载，图片全程本地处理不上传。");
+            setStatus("选一个用途开始，图片全程本地处理不上传。");
     }
 
     // ---------- Material 3 风格组件 ----------
@@ -209,7 +225,8 @@ public class MainActivity extends Activity {
         TextView v = new TextView(this);
         v.setText(t); v.setTextSize(sp); v.setTextColor(color);
         if (bold) v.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        v.setLineSpacing(0, 1.15f);
+        v.setLineSpacing(0, 1.5f);
+        v.setIncludeFontPadding(true);
         return v;
     }
     private TextView cardTitle(String t) {
@@ -301,18 +318,242 @@ public class MainActivity extends Activity {
         return sw;
     }
 
-    private void buildUi() {
+
+    /** 示例证件照小图：纯色底 + 人像剪影（头+肩），无真人照片。 */
+    private View samplePhoto(int bg, int fg) {
+        View v = new View(this) {
+            @Override protected void onDraw(Canvas c) {
+                Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                float w = getWidth(), h = getHeight(), r = dp(10);
+                paint.setColor(bg);
+                c.drawRoundRect(0, 0, w, h, r, r, paint);
+                c.save();
+                android.graphics.Path clip = new android.graphics.Path();
+                clip.addRoundRect(0, 0, w, h, r, r, android.graphics.Path.Direction.CW);
+                c.clipPath(clip);
+                paint.setColor(fg);
+                c.drawCircle(w / 2f, h * 0.42f, w * 0.21f, paint);
+                c.drawOval(w * 0.16f, h * 0.66f, w * 0.84f, h * 1.18f, paint);
+                c.restore();
+            }
+        };
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(64), dp(84));
+        lp.setMargins(0, 0, dp(12), 0); v.setLayoutParams(lp);
+        return v;
+    }
+    private GradientDrawable gradient(int c1, int c2, int radiusDp) {
+        GradientDrawable d = new GradientDrawable(
+            GradientDrawable.Orientation.TL_BR, new int[]{c1, c2});
+        d.setCornerRadius(dp(radiusDp)); return d;
+    }
+    /** 彩色图标圆底 + 白色粗字形。 */
+    private TextView iconCircle(String glyph, int bgColor, int sizeDp, int glyphSp) {
+        TextView v = text(glyph, glyphSp, 0xFFFFFFFF, true);
+        v.setGravity(Gravity.CENTER);
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL); d.setColor(bgColor);
+        v.setBackground(d);
+        v.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
+        return v;
+    }
+
+    private void buildUi() { showHome(); }
+
+    /** 第一层：主页用途菜单。品牌区 + 证件照大卡 + 小卡，先问用途。 */
+    private void showHome() {
+        onHome = true;
+        modelList = null; vitListMain = null; status = null; progress = null; cancelBtn = null;
         FrameLayout frame = new FrameLayout(this);
         frame.setBackgroundColor(cSurface);
         ScrollView sv = new ScrollView(this);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(20), dp(28), dp(20), dp(148));
+        root.setPadding(dp(20), dp(20), dp(20), dp(28));
+
+        // 顶部品牌区：深蓝渐变 + 大标题 + 红/白/蓝示例小图
+        LinearLayout brand = new LinearLayout(this);
+        brand.setOrientation(LinearLayout.VERTICAL);
+        brand.setBackground(gradient(0xFF0B2E6B, 0xFF1565C0, 28));
+        brand.setPadding(dp(24), dp(24), dp(24), dp(24));
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = text("红白蓝证件照", 32, 0xFFFFFFFF, true);
+        title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        titleRow.addView(title);
+        Button gear = iconBtn("⚙", "设置");
+        gear.setTextSize(20);
+        gear.setTextColor(0xFFFFFFFF);
+        gear.setBackground(rounded(0x33FFFFFF, 14));
+        gear.setOnClickListener(v -> showSettings());
+        titleRow.addView(gear);
+        brand.addView(titleRow);
+        TextView sub = text("抠图 · 换红白蓝底 · 出证件照", 15, 0xFFD6E4FF, false);
+        sub.setPadding(0, dp(6), 0, dp(18)); brand.addView(sub);
+        LinearLayout samples = new LinearLayout(this);
+        samples.setOrientation(LinearLayout.HORIZONTAL);
+        samples.addView(samplePhoto(0xFFD32F2F, 0xFFFFFFFF));
+        samples.addView(samplePhoto(0xFFFFFFFF, 0xFF37474F));
+        samples.addView(samplePhoto(0xFF438EDB, 0xFFFFFFFF));
+        TextView privacy = text("图片\n不上传", 14, 0xFFD6E4FF, true);
+        privacy.setGravity(Gravity.CENTER_VERTICAL);
+        samples.addView(privacy);
+        brand.addView(samples);
+        LinearLayout.LayoutParams brandLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        brandLp.setMargins(0, 0, 0, dp(24)); brand.setLayoutParams(brandLp);
+        root.addView(brand);
+
+        TextView ask = text("你要做什么？", 22, cOnSurface, true);
+        ask.setPadding(0, 0, 0, dp(16)); root.addView(ask);
+
+        // 证件照大卡（主功能，横跨整行）
+        LinearLayout hero = new LinearLayout(this);
+        hero.setOrientation(LinearLayout.HORIZONTAL);
+        hero.setGravity(Gravity.CENTER_VERTICAL);
+        hero.setBackground(rounded(cSurfaceCard, 28));
+        hero.setPadding(dp(24), dp(24), dp(24), dp(24));
+        hero.setContentDescription("证件照");
+        hero.addView(iconCircle("▣", 0xFF1565C0, 72, 36));
+        LinearLayout heroTexts = new LinearLayout(this);
+        heroTexts.setOrientation(LinearLayout.VERTICAL);
+        heroTexts.setPadding(dp(20), 0, 0, 0);
+        heroTexts.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        heroTexts.addView(text("证件照", 24, cOnSurface, true));
+        heroTexts.addView(text("一寸到护照 · 红白蓝底", 14, cOnSurfaceVariant, false));
+        hero.addView(heroTexts);
+        hero.addView(text("›", 32, cOnSurfaceVariant, true));
+        hero.setOnClickListener(v -> { mode = 0; bgIndex = 1; presetNote = ""; showMake(); });
+        LinearLayout.LayoutParams heroLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        heroLp.setMargins(0, 0, 0, dp(12)); hero.setLayoutParams(heroLp);
+        root.addView(hero);
+
+        // 常用用途：日常证件一排 + 常用尺寸一排，点入预选尺寸与推荐底色
+        TextView usesTitle = text("常用用途", 18, cOnSurface, true);
+        usesTitle.setPadding(0, dp(12), 0, dp(12)); root.addView(usesTitle);
+        // {字徽, 名称, 尺寸小字, 无障碍全称}；sizeIdx 对应 IdPhotoLayout.SIZES，bg 为推荐底色
+        String[][] uses = {
+            {"身", "身份证", "358×441", "身份证/社保卡"},
+            {"驾", "驾驶证", "260×378", "驾驶证"},
+            {"简", "简历照片", "295×413", "简历照片"},
+            {"护", "护照/港澳", "390×567", "护照/港澳通行证"},
+            {"一", "一寸", "295×413", "一寸"},
+            {"二", "二寸", "413×579", "二寸"},
+            {"小", "小二寸", "413×531", "小二寸"},
+        };
+        int[] useSizeIdx = {3, 5, 0, 4, 0, 1, 2};
+        int[] useBg = {1, 1, 2, 1, 2, 2, 2}; // 身份证/驾驶证/护照白，简历/一寸/二寸/小二寸蓝
+        int[] useColors = {0xFF1565C0, 0xFF00838F, 0xFF6A1B9A, 0xFF283593,
+                           0xFF2E7D32, 0xFFEF6C00, 0xFFAD1457};
+        String[] bgNames = {"透明", "白色", "蓝色", "红色"};
+        int[][] useRows = {{0, 1, 2, 3}, {4, 5, 6}};
+        for (int[] idxs : useRows) {
+            LinearLayout urow = new LinearLayout(this);
+            urow.setOrientation(LinearLayout.HORIZONTAL);
+            for (int j = 0; j < idxs.length; j++) {
+                final int i = idxs[j];
+                LinearLayout cardV = new LinearLayout(this);
+                cardV.setOrientation(LinearLayout.VERTICAL);
+                cardV.setGravity(Gravity.CENTER_HORIZONTAL);
+                cardV.setBackground(rounded(cSurfaceCard, 24));
+                cardV.setPadding(dp(6), dp(16), dp(6), dp(14));
+                cardV.setContentDescription(uses[i][3] + " " + uses[i][2]);
+                cardV.addView(iconCircle(uses[i][0], useColors[i], 48, 22));
+                TextView name = text(uses[i][1], 14, cOnSurface, true);
+                name.setGravity(Gravity.CENTER);
+                name.setSingleLine(true);
+                name.setPadding(0, dp(10), 0, dp(2));
+                cardV.addView(name);
+                TextView dim = text(uses[i][2], 11, cOnSurfaceVariant, false);
+                dim.setGravity(Gravity.CENTER);
+                dim.setSingleLine(true);
+                cardV.addView(dim);
+                cardV.setOnClickListener(v -> {
+                    mode = 0; idIndex = useSizeIdx[i]; bgIndex = useBg[i];
+                    presetNote = "已预选「" + uses[i][3] + " " + uses[i][2] + "」+ "
+                        + bgNames[useBg[i]] + "底，选一张照片即可（底色可改）。";
+                    showMake();
+                });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                lp.setMargins(0, 0, j == idxs.length - 1 ? 0 : dp(10), dp(10));
+                cardV.setLayoutParams(lp);
+                urow.addView(cardV);
+            }
+            root.addView(urow);
+        }
+
+        // 小卡三张：换底色 / 抠图透明底 / 6寸排版
+        String[][] cards = {
+            {"◐", "换底色", "红白蓝一键换"},
+            {"✂", "抠图透明底", "只要人物 PNG"},
+            {"▦", "6寸排版", "多张排一版"},
+        };
+        int[] circleColors = {0xFFD32F2F, 0xFF7B1FA2, 0xFF2E7D32};
+        int[] presetBg = {2, 0, 1};
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < 3; i++) {
+            final int idx = i + 1; final int preset = presetBg[i];
+            LinearLayout cardV = new LinearLayout(this);
+            cardV.setOrientation(LinearLayout.VERTICAL);
+            cardV.setGravity(Gravity.CENTER_HORIZONTAL);
+            cardV.setBackground(rounded(cSurfaceCard, 28));
+            cardV.setPadding(dp(8), dp(22), dp(8), dp(20));
+            cardV.setContentDescription(cards[i][1]);
+            if (i == 0) {
+                // 换底色：红白蓝三色渐变圆底
+                TextView g = iconCircle(cards[i][0], 0xFFD32F2F, 60, 30);
+                GradientDrawable tri = new GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    new int[]{0xFFD32F2F, 0xFFFFFFFF, 0xFF438EDB});
+                tri.setShape(GradientDrawable.OVAL);
+                g.setBackground(tri); g.setTextColor(0xFF37474F);
+                cardV.addView(g);
+            } else {
+                cardV.addView(iconCircle(cards[i][0], circleColors[i], 60, 30));
+            }
+            TextView name = text(cards[i][1], 16, cOnSurface, true);
+            name.setGravity(Gravity.CENTER);
+            name.setSingleLine(true);
+            name.setPadding(0, dp(14), 0, dp(4));
+            cardV.addView(name);
+            TextView desc = text(cards[i][2], 12, cOnSurfaceVariant, false);
+            desc.setGravity(Gravity.CENTER);
+            desc.setSingleLine(true);
+            cardV.addView(desc);
+            cardV.setOnClickListener(v -> { mode = idx; bgIndex = preset; presetNote = ""; showMake(); });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.setMargins(0, 0, i == 2 ? 0 : dp(12), 0);
+            cardV.setLayoutParams(lp);
+            row.addView(cardV);
+        }
+        root.addView(row);
+        sv.addView(root);
+        frame.addView(sv);
+        setContentView(frame);
+    }
+
+    /** 第二层：制作页。只做这一件事，不出现模型名与边缘开关。 */
+    private void showMake() {
+        onHome = false;
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackgroundColor(cSurface);
+        ScrollView sv = new ScrollView(this);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(20), dp(24), dp(20), dp(148));
 
         LinearLayout titleRow = new LinearLayout(this);
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = text("Lin抠图", 30, cOnSurface, true);
+        Button back = iconBtn("←", "返回主页");
+        back.setTextSize(20);
+        back.setOnClickListener(v -> showHome());
+        titleRow.addView(back);
+        TextView title = text(MODE_TITLES[mode], 26, cOnSurface, true);
+        title.setPadding(dp(12), 0, 0, 0);
         title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         titleRow.addView(title);
         Button gear = iconBtn("⚙", "设置");
@@ -320,12 +561,15 @@ public class MainActivity extends Activity {
         gear.setOnClickListener(v -> showSettings());
         titleRow.addView(gear);
         root.addView(titleRow);
-        TextView sub = text("本地 AI 抠图 · 换背景 · 证件照，图片不上传", 14, cOnSurfaceVariant, false);
-        sub.setPadding(0, dp(4), 0, dp(20)); root.addView(sub);
+        LinearLayout spacer = new LinearLayout(this);
+        spacer.setLayoutParams(new LinearLayout.LayoutParams(1, dp(16)));
+        root.addView(spacer);
 
-        // 状态卡
         LinearLayout statusCard = card();
-        status = text("", 15, cOnSurface, false);
+        status = text(original == null
+                ? (presetNote.isEmpty() ? "选一张照片，自动抠图。" : presetNote)
+                : "已选图，可换底色或直接保存。",
+            15, cOnSurface, false);
         statusCard.addView(status);
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setIndeterminate(true);
@@ -342,9 +586,16 @@ public class MainActivity extends Activity {
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         clp.setMargins(0, dp(12), 0, 0); cancelBtn.setLayoutParams(clp);
         statusCard.addView(cancelBtn);
+        if (!modelInstalled(currentModel().fileName())) {
+            Button dl = filledBtn("↓ 下载抠图组件（首次）", v -> downloadModel(currentModel()));
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
+            dlp.setMargins(0, dp(12), 0, 0); dl.setLayoutParams(dlp);
+            statusCard.addView(dl);
+            status.setText("首次使用先下载抠图组件，之后离线可用。");
+        }
         root.addView(statusCard);
 
-        // 预览卡
         LinearLayout prevCard = card();
         LinearLayout pickRow = new LinearLayout(this);
         Button pick = filledBtn("▣ 相册选图", v -> {
@@ -355,7 +606,6 @@ public class MainActivity extends Activity {
         Button cam = tonalBtn("◎ 拍照", v -> startActivityForResult(
             new Intent(MediaStore.ACTION_IMAGE_CAPTURE), REQ_CAMERA));
         Button redo = tonalBtn("↻ 重抠", v -> runCutout());
-        // 三按钮按权重分宽、等高 48dp、单行，412dp 屏内宽 332dp 不挤压
         Button[] pickBtns = {pick, cam, redo};
         float[] pickW = {1.35f, 1f, 0.85f};
         for (int i = 0; i < pickBtns.length; i++) {
@@ -379,15 +629,15 @@ public class MainActivity extends Activity {
             final int idx = i;
             viewChips[i].setOnClickListener(v -> { viewIndex = idx; styleChips(viewChips, idx); refreshPreview(); });
         }
-        styleChips(viewChips, 0);
+        styleChips(viewChips, viewIndex);
         prevCard.addView(chipRow(viewChips));
-        prevCard.addView(note("背景"));
+        prevCard.addView(note("底色"));
         bgChips = new Button[]{chip("透明"), chip("白色"), chip("蓝色"), chip("红色")};
         for (int i = 0; i < bgChips.length; i++) {
             final int idx = i;
             bgChips[i].setOnClickListener(v -> { bgIndex = idx; styleChips(bgChips, idx); refreshPreview(); });
         }
-        styleChips(bgChips, 0);
+        styleChips(bgChips, bgIndex);
         int[] dotColors = {0xFFBDBDBD, Color.WHITE, Color.rgb(67, 142, 219), Color.rgb(255, 0, 0)};
         for (int i = 0; i < bgChips.length; i++) {
             GradientDrawable dot = new GradientDrawable();
@@ -399,137 +649,46 @@ public class MainActivity extends Activity {
         prevCard.addView(equalRow(bgChips));
         root.addView(prevCard);
 
-        // 模型卡：只显示 3 个分割模型；删除/路径/手动放入在右上角 ⚙ 设置
-        LinearLayout modelCard = card();
-        modelCard.addView(cardTitle("模型"));
-        modelCard.addView(note("点行切换 · ↓下载 · 删除/路径在右上角 ⚙ 设置"));
-        modelList = new LinearLayout(this);
-        modelList.setOrientation(LinearLayout.VERTICAL);
-        modelCard.addView(modelList);
-        modelTotal = note("");
-        modelCard.addView(modelTotal);
-        root.addView(modelCard);
-
-        // 边缘处理卡
-        LinearLayout edgeCard = card();
-        edgeCard.addView(cardTitle("边缘处理"));
-        
-        boolean vitInstalled0 = modelInstalled(currentVit().fileName());
-        boolean vitOn0 = vitInstalled0
-            && getSharedPreferences("koutu", MODE_PRIVATE).getBoolean("vitOn", true);
-        vitSw = switchRow(edgeCard, "✦ ViTMatte 精修发丝",
-            "勾选才下载 · 当前 " + currentVit().variant, vitOn0);
-        vitNote = (TextView) vitSw.getTag();
-        // 边缘模型选择就在开关下方（操作习惯）；设置只做存放管理
-        vitListMain = new LinearLayout(this);
-        vitListMain.setOrientation(LinearLayout.VERTICAL);
-        vitListMain.setPadding(dp(4), 0, 0, dp(4));
-        edgeCard.addView(vitListMain);
-        deconSw = switchRow(edgeCard, "◐ 去边缘色污染",
-            "换底色时边缘不发灰", true);
-        // v2.4.1:官方 post_process_mask 默认关(阈值二值化吃发丝半透明边缘)。
-        // 旧版硬编码默认开且从未存偏好,新键 postOn 默认 false 即老用户升级默认关。
-        boolean postOn0 = getSharedPreferences("koutu", MODE_PRIVATE)
-            .getBoolean("postOn", false);
-        postSw = switchRow(edgeCard, "▦ 蒙版后处理",
-            "清背景小噪点 · 硬边物体用 · 人像关", postOn0);
-        alphaSw = switchRow(edgeCard, "≈ Alpha Matting 精修",
-            "效果最好 · 较慢 · 与 ViTMatte 二选一", false);
-        onlyMaskSw = switchRow(edgeCard, "▩ 只输出蒙版",
-            "黑白蒙版图 · 当遮罩用", false);
-        root.addView(edgeCard);
-
-        vitSw.setOnCheckedChangeListener((b, on) -> {
-            if (suppress) return;
-            if (on && alphaSw.isChecked()) {
-                suppress = true; alphaSw.setChecked(false); suppress = false;
-                setStatus("ViTMatte 与 Alpha Matting 二选一，已自动关掉后者。");
+        if (mode == 0 || mode == 3) {
+            LinearLayout idCard = card();
+            idCard.addView(cardTitle("证件照尺寸"));
+            idCard.addView(note("自动居中裁切 · 同尺寸已合并"));
+            idChips = new Button[IdPhotoLayout.SIZES.length];
+            for (int i = 0; i < idChips.length; i++) {
+                String[] idShort = {"一寸", "二寸", "小二寸", "身份证/社保卡", "护照/港澳", "驾驶证"};
+                idChips[i] = chip(idShort[i] + "\n" + IdPhotoLayout.SIZES[i].w + "×" + IdPhotoLayout.SIZES[i].h);
+                final int idx = i;
+                idChips[i].setOnClickListener(v -> {
+                    idIndex = idx; styleChips(idChips, idx);
+                    if (idx == IdPhotoLayout.ID_CARD_INDEX || idx == IdPhotoLayout.DRIVING_INDEX) {
+                        bgIndex = 1; styleChips(bgChips, 1); refreshPreview();
+                        setStatus(idShort[idx] + "建议白底，已自动选白色（可改）。");
+                    }
+                });
             }
-            getSharedPreferences("koutu", MODE_PRIVATE).edit().putBoolean("vitOn", on).apply();
-            if (on && !modelInstalled(currentVit().fileName())) {
-                setStatus("ViTMatte 已勾选，开始下载 " + currentVit().variant
-                    + "（" + currentVit().sizeText() + "），下完自动精修。");
-                downloadVitmatte(currentVit());
-            }
-            applyPipeline();
-        });
-        alphaSw.setOnCheckedChangeListener((b, on) -> {
-            if (suppress) return;
-            if (on && vitSw.isChecked()) {
-                suppress = true; vitSw.setChecked(false); suppress = false;
-                setStatus("Alpha Matting 与 ViTMatte 二选一，已自动关掉后者。");
-            }
-            applyPipeline();
-        });
-        deconSw.setOnCheckedChangeListener((b, on) -> applyPipeline());
-        postSw.setOnCheckedChangeListener((b, on) -> {
-            if (suppress) return;
-            getSharedPreferences("koutu", MODE_PRIVATE).edit()
-                .putBoolean("postOn", on).apply();
-            applyPipeline();
-        });
-        onlyMaskSw.setOnCheckedChangeListener((b, on) -> refreshPreview());
-
-        // 证件照卡
-        LinearLayout idCard = card();
-        idCard.addView(cardTitle("证件照"));
-        idCard.addView(note("自动居中裁切 · 同尺寸已合并"));
-        idChips = new Button[IdPhotoLayout.SIZES.length];
-        for (int i = 0; i < idChips.length; i++) {
-            String[] idShort = {"一寸", "二寸", "小二寸", "身份证/社保卡", "护照/港澳"};
-            idChips[i] = chip(idShort[i] + IdPhotoLayout.SIZES[i].w + "×" + IdPhotoLayout.SIZES[i].h);
-            GradientDrawable rect = new GradientDrawable();
-            rect.setColor(cPrimaryContainer); rect.setCornerRadius(dp(3));
-            rect.setStroke(dp(1), cPrimary);
-            int rh = dp(22), rw = Math.max(dp(10), rh * IdPhotoLayout.SIZES[i].w / IdPhotoLayout.SIZES[i].h);
-            rect.setSize(rw, rh);
-            idChips[i].setCompoundDrawablesWithIntrinsicBounds(rect, null, null, null);
-            idChips[i].setCompoundDrawablePadding(dp(4));
-            final int idx = i;
-            idChips[i].setOnClickListener(v -> {
-                idIndex = idx; styleChips(idChips, idx);
-                if (idx == IdPhotoLayout.ID_CARD_INDEX) {
-                    bgIndex = 1; styleChips(bgChips, 1); refreshPreview();
-                    setStatus("身份证/社保卡建议白底，已自动选白色（可改）。");
+            styleChips(idChips, idIndex);
+            int[][] idRows = {{0, 1, 2}, {3, 4, 5}}; // 两行等宽 3+3
+            for (int[] idxs : idRows) {
+                LinearLayout r = new LinearLayout(this);
+                r.setOrientation(LinearLayout.HORIZONTAL);
+                for (int j = 0; j < idxs.length; j++) {
+                    Button b = idChips[idxs[j]];
+                    b.setSingleLine(false); b.setTextSize(12);
+                    b.setLineSpacing(0, 1.3f); b.setIncludeFontPadding(true);
+                    b.setGravity(Gravity.CENTER);
+                    b.setPadding(dp(2), dp(6), dp(2), dp(6));
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(56), 1f);
+                    lp.setMargins(0, 0, j == idxs.length - 1 ? 0 : dp(6), dp(8));
+                    b.setLayoutParams(lp); r.addView(b);
                 }
-            });
-        }
-        styleChips(idChips, 0);
-        // 证件照尺寸两行等宽排布（3+2），不再横向滚动截断
-        int[][] idRows = {{0, 1, 2}, {3, 4}};
-        for (int[] idxs : idRows) {
-            LinearLayout r = new LinearLayout(this);
-            r.setOrientation(LinearLayout.HORIZONTAL);
-            for (int j = 0; j < idxs.length; j++) {
-                Button b = idChips[idxs[j]];
-                b.setSingleLine(true); b.setTextSize(11);
-                b.setPadding(dp(2), dp(8), dp(2), dp(8));
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    0, dp(44), idxs.length == 2 && j == 0 ? 1.25f : 1f);
-                lp.setMargins(0, 0, j == idxs.length - 1 ? 0 : dp(6), dp(8));
-                b.setLayoutParams(lp); r.addView(b);
+                idCard.addView(r);
             }
-            idCard.addView(r);
+            root.addView(idCard);
         }
-        LinearLayout idRow = new LinearLayout(this);
-        Button idOne = filledBtn("生成证件照并保存", v -> makeIdPhoto(false));
-        Button idSheet = tonalBtn("6寸排版并保存", v -> makeIdPhoto(true));
-        Button[] idBtns = {idOne, idSheet};
-        float[] idW = {1.25f, 1f};
-        for (int i = 0; i < idBtns.length; i++) {
-            Button b = idBtns[i];
-            b.setSingleLine(true); b.setTextSize(14);
-            b.setPadding(dp(6), 0, dp(6), 0);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(48), idW[i]);
-            lp.setMargins(0, 0, i == 1 ? 0 : dp(8), 0); b.setLayoutParams(lp); idRow.addView(b);
-        }
-        idCard.addView(idRow);
-        root.addView(idCard);
 
         sv.addView(root);
         frame.addView(sv);
 
-        // 底部操作栏（保存随时可点，不排队等推理）
         LinearLayout bottom = new LinearLayout(this);
         bottom.setOrientation(LinearLayout.HORIZONTAL);
         bottom.setGravity(Gravity.CENTER_VERTICAL);
@@ -539,15 +698,27 @@ public class MainActivity extends Activity {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
         bottom.setLayoutParams(blp);
         Button saveOrig = tonalBtn("↓ 原图", v -> saveOriginal());
-        saveBtn = filledBtn("↓ 保存抠图 PNG", v -> saveCurrent());
+        String mainLabel = mode == 0 ? "↓ 生成证件照并保存"
+            : mode == 3 ? "↓ 生成6寸排版并保存"
+            : mode == 2 ? "↓ 保存透明 PNG" : "↓ 保存 PNG";
+        saveBtn = filledBtn(mainLabel, v -> {
+            if (mode == 0) makeIdPhoto(false);
+            else if (mode == 3) makeIdPhoto(true);
+            else saveCurrent();
+        });
         saveOrig.setSingleLine(true); saveBtn.setSingleLine(true);
         LinearLayout.LayoutParams s1 = new LinearLayout.LayoutParams(0, dp(52), 1f);
         s1.setMargins(0, 0, dp(12), 0); saveOrig.setLayoutParams(s1);
-        saveBtn.setLayoutParams(new LinearLayout.LayoutParams(0, dp(52), 1.4f));
+        saveBtn.setLayoutParams(new LinearLayout.LayoutParams(0, dp(52), 1.6f));
         saveBtn.setPadding(dp(8), 0, dp(8), 0); saveOrig.setPadding(dp(8), 0, dp(8), 0);
         bottom.addView(saveOrig); bottom.addView(saveBtn);
         frame.addView(bottom);
         setContentView(frame);
+        refreshPreview();
+    }
+
+    @Override public void onBackPressed() {
+        if (!onHome) showHome(); else super.onBackPressed();
     }
 
     private BitmapDrawable checkerboard() {
@@ -563,23 +734,23 @@ public class MainActivity extends Activity {
 
     // ---------- 状态 ----------
     private void setStatus(String t) {
-        ui.post(() -> { stageStartMs = 0; ui.removeCallbacks(ticker); status.setText(t); });
+        ui.post(() -> { stageStartMs = 0; ui.removeCallbacks(ticker); if (status != null) status.setText(t); });
     }
     private void setStage(String t) {
         ui.post(() -> {
             stageText = t; stageStartMs = System.currentTimeMillis();
-            status.setText(t);
-            progress.setIndeterminate(true); progress.setVisibility(View.VISIBLE);
-            cancelBtn.setVisibility(View.VISIBLE);
+            if (status != null) status.setText(t);
+            if (progress != null) { progress.setIndeterminate(true); progress.setVisibility(View.VISIBLE); }
+            if (cancelBtn != null) cancelBtn.setVisibility(View.VISIBLE);
             ui.removeCallbacks(ticker); ui.postDelayed(ticker, 1000);
         });
     }
     private void endStage(String t) {
         ui.post(() -> {
             stageStartMs = 0; ui.removeCallbacks(ticker);
-            status.setText(t);
-            progress.setVisibility(View.GONE);
-            cancelBtn.setVisibility(View.GONE);
+            if (status != null) status.setText(t);
+            if (progress != null) progress.setVisibility(View.GONE);
+            if (cancelBtn != null) cancelBtn.setVisibility(View.GONE);
         });
     }
     private void toast(String t) { ui.post(() -> Toast.makeText(this, t, Toast.LENGTH_LONG).show()); }
@@ -846,7 +1017,7 @@ public class MainActivity extends Activity {
             }
             modelList.addView(row);
         }
-        modelTotal.setText(totalInstalledText());
+        if (modelTotal != null) modelTotal.setText(totalInstalledText());
         refreshVitList();
     }
     /** 主界面边缘模型 3 行：点行切换（已下载立即重算），未下载点 ↓ 下载下完自动启用。 */
@@ -905,10 +1076,9 @@ public class MainActivity extends Activity {
         if (isVit && e.id.equals(currentVit().id())) {
             try { if (vitSession != null) vitSession.close(); } catch (Exception ignored) {}
             vitSession = null; vitAlphaSrc = null; vitSessionVariant = null;
-            if (vitSw != null && vitSw.isChecked()) {
-                suppress = true; vitSw.setChecked(false); suppress = false;
-                getSharedPreferences("koutu", MODE_PRIVATE).edit().putBoolean("vitOn", false).apply();
-            }
+            vitOn = false;
+            if (vitSw != null) { suppress = true; vitSw.setChecked(false); suppress = false; }
+            getSharedPreferences("koutu", MODE_PRIVATE).edit().putBoolean("vitOn", false).apply();
         }
         String err = null;
         try {
@@ -929,7 +1099,7 @@ public class MainActivity extends Activity {
                 if (original != null) runCutout();
             } else {
                 modelIndex = 1;
-                endStage("已删除 " + e.label + "。当前没有已下载的分割模型，点 BiRefNet-Lite 行的 ↓ 下载。");
+                endStage("已删除 " + e.label + "。当前没有已下载的主模型，在设置主模型区点 ↓ 下载。");
             }
         } else {
             endStage("已删除 " + e.label + "（" + e.sizeText() + "）。");
@@ -948,9 +1118,71 @@ public class MainActivity extends Activity {
         sv.addView(box);
         box.addView(cardTitle("⚙ 设置"));
 
+        // 第三层：后台。主模型/边缘模型/开关全收这里，默认推荐组合已调好。
+        box.addView(cardTitle("主模型"));
+        box.addView(note("默认 BiRefNet-Lite · 点行切换 · ↓下载"));
+        modelList = new LinearLayout(this);
+        modelList.setOrientation(LinearLayout.VERTICAL);
+        box.addView(modelList);
+        modelTotal = note("");
+        box.addView(modelTotal);
+
+        box.addView(cardTitle("边缘处理"));
+        boolean vitInstalled0 = modelInstalled(currentVit().fileName());
+        vitSw = switchRow(box, "✦ ViTMatte 精修发丝",
+            "勾选才下载 · 当前 " + currentVit().variant, vitOn && vitInstalled0);
+        vitNote = (TextView) vitSw.getTag();
+        vitListMain = new LinearLayout(this);
+        vitListMain.setOrientation(LinearLayout.VERTICAL);
+        vitListMain.setPadding(dp(4), 0, 0, dp(4));
+        box.addView(vitListMain);
+        deconSw = switchRow(box, "◐ 去边缘色污染", "换底色时边缘不发灰", deconOn);
+        postSw = switchRow(box, "▦ 蒙版后处理",
+            "清背景小噪点 · 硬边物体用 · 人像关", postOn);
+        alphaSw = switchRow(box, "≈ Alpha Matting 精修",
+            "效果最好 · 较慢 · 与 ViTMatte 二选一", alphaOn);
+        onlyMaskSw = switchRow(box, "▩ 只输出蒙版", "黑白蒙版图 · 当遮罩用", onlyMaskOn);
+        vitSw.setOnCheckedChangeListener((b, on) -> {
+            if (suppress) return;
+            vitOn = on;
+            if (on && alphaOn) {
+                alphaOn = false;
+                suppress = true; alphaSw.setChecked(false); suppress = false;
+                setStatus("ViTMatte 与 Alpha Matting 二选一，已自动关掉后者。");
+            }
+            getSharedPreferences("koutu", MODE_PRIVATE).edit().putBoolean("vitOn", on).apply();
+            if (on && !modelInstalled(currentVit().fileName())) {
+                setStatus("ViTMatte 已勾选，开始下载 " + currentVit().variant
+                    + "（" + currentVit().sizeText() + "），下完自动精修。");
+                downloadVitmatte(currentVit());
+            }
+            applyPipeline();
+        });
+        alphaSw.setOnCheckedChangeListener((b, on) -> {
+            if (suppress) return;
+            alphaOn = on;
+            if (on && vitOn) {
+                vitOn = false;
+                suppress = true; vitSw.setChecked(false); suppress = false;
+                getSharedPreferences("koutu", MODE_PRIVATE).edit().putBoolean("vitOn", false).apply();
+                setStatus("Alpha Matting 与 ViTMatte 二选一，已自动关掉后者。");
+            }
+            applyPipeline();
+        });
+        deconSw.setOnCheckedChangeListener((b, on) -> { deconOn = on; applyPipeline(); });
+        postSw.setOnCheckedChangeListener((b, on) -> {
+            if (suppress) return;
+            postOn = on;
+            getSharedPreferences("koutu", MODE_PRIVATE).edit().putBoolean("postOn", on).apply();
+            applyPipeline();
+        });
+        onlyMaskSw.setOnCheckedChangeListener((b, on) -> { onlyMaskOn = on; refreshPreview(); });
+        refreshModelList();
+
+
         box.addView(cardTitle("模型文件夹"));
         box.addView(note(safTreeUri == null
-            ? "未选择。点「选择文件夹」，建议在 Download 里新建 Lin抠图/models 后选中它；"
+            ? "未选择。点「选择文件夹」，建议在 Download 里新建 红白蓝证件照/models 后选中它；"
               + "选好后模型都放那里，文件管理器可直接打开，也可手动放模型进去。"
             : "模型都放在这里，文件管理器可直接打开："));
         TextView pathView = text("", 13, cOnSurface, false);
@@ -978,7 +1210,7 @@ public class MainActivity extends Activity {
         }
         box.addView(btnRow);
 
-        // 设置只做模型存放管理；边缘模型选择在主界面「边缘处理」区
+        // 已安装模型管理（遗留模型含 small-composition 在此删除）
         box.addView(cardTitle("已安装模型"));
         box.addView(note("含分割/ViTMatte/旧模型，点 🗑 删除"));
         LinearLayout list = new LinearLayout(this);
@@ -1028,8 +1260,7 @@ public class MainActivity extends Activity {
             + "· ISNet → isnet-general-use.onnx\n"
             + "· BiRefNet-Lite → birefnet-general-lite.onnx\n"
             + "· BiRefNet → birefnet-general.onnx\n"
-            + "· ViTMatte → vitmatte-small-distinctions-646.onnx / "
-            + "vitmatte-small-composition-1k.onnx / vitmatte-base-distinctions-646.onnx",
+            + "· ViTMatte → vitmatte-small-distinctions-646.onnx / vitmatte-base-distinctions-646.onnx",
             13, cOnSurfaceVariant, false));
         new AlertDialog.Builder(this).setView(sv)
             .setPositiveButton("关闭", null).show();
@@ -1058,6 +1289,7 @@ public class MainActivity extends Activity {
     /** 启用 ViTMatte 开关（与 Alpha Matting 互斥）并同步副标题/pref，不触发监听。 */
     private void enableVit() {
         if (vitNote != null) vitNote.setText("勾选才下载 · 当前 " + currentVit().variant);
+        vitOn = true; alphaOn = false;
         suppress = true;
         if (alphaSw != null && alphaSw.isChecked()) alphaSw.setChecked(false);
         if (vitSw != null && !vitSw.isChecked()) vitSw.setChecked(true);
@@ -1098,7 +1330,7 @@ public class MainActivity extends Activity {
     }
     private void openModelsFolder() {
         if (safTreeUri == null) {
-            toast("还没选模型文件夹。先选一个（如 Download/Lin抠图/models），"
+            toast("还没选模型文件夹。先选一个（如 Download/红白蓝证件照/models），"
                 + "模型会同步过去，之后打开就能看到 .onnx 文件。当前模型在 "
                 + currentModelsPathText());
             chooseModelsFolder();
@@ -1208,7 +1440,7 @@ public class MainActivity extends Activity {
         long have = part.exists() ? part.length() : 0;
         if (have > total) { part.delete(); have = 0; }
         setStage("下载 " + label + "…");
-        ui.post(() -> { progress.setIndeterminate(false); progress.setMax(100); });
+        ui.post(() -> { if (progress != null) { progress.setIndeterminate(false); progress.setMax(100); } });
         String url = url0;
         HttpURLConnection conn = null;
         for (int hop = 0; hop < 6; hop++) {
@@ -1231,9 +1463,9 @@ public class MainActivity extends Activity {
                 if (done - lastUi > (1 << 20)) {
                     lastUi = done;
                     final int pct = (int) (done * 100 / total); final long d = done;
-                    ui.post(() -> { progress.setProgress(pct);
+                    ui.post(() -> { if (progress != null) progress.setProgress(pct);
                         stageText = "下载 " + label + " " + pct + "%（" + d / 1048576 + "/" + total / 1048576 + " MB）";
-                        status.setText(stageText);
+                        if (status != null) status.setText(stageText);
                         if (vitDownloadingVariant != null) {
                             vitDownloadPct = pct;
                             for (int i = 0; i < ModelStore.VIT_VARIANTS.length; i++)
@@ -1369,7 +1601,7 @@ public class MainActivity extends Activity {
         if (original == null) { setStatus("先选一张图。"); return; }
         Models.Model m = currentModel();
         if (!modelInstalled(m.fileName())) {
-            setStatus("模型「" + m.label + "」未下载，在模型列表点 ↓ 下载。");
+            setStatus("抠图组件未下载，点上方「下载抠图组件」或去 ⚙ 设置下载。");
             return;
         }
         // 勾选才下载：抠图不自动下载 ViTMatte，未下载时 buildCutout 跳过并提示
@@ -1447,7 +1679,7 @@ public class MainActivity extends Activity {
         int w = src.getWidth(), h = src.getHeight();
         int[] alpha = baseAlpha;
         StringBuilder note = new StringBuilder();
-        if (postSw.isChecked()) {
+        if (postOn) {
             if (postAlphaSrc != baseAlpha) {
                 postAlphaCache = EdgeRefine.postProcessMask(baseAlpha, w, h);
                 postAlphaSrc = baseAlpha;
@@ -1456,7 +1688,7 @@ public class MainActivity extends Activity {
         }
         boolean alphaMatted = false;
         int[] preRefine = alpha;
-        if (vitSw.isChecked()) {
+        if (vitOn) {
             if (!modelInstalled(currentVit().fileName())) {
                 note.append("；ViTMatte 未下载已跳过（勾选开关才下载）");
             } else {
@@ -1480,7 +1712,7 @@ public class MainActivity extends Activity {
                     note.append("；ViTMatte 失败已回退");
                 }
             }
-        } else if (alphaSw.isChecked()) {
+        } else if (alphaOn) {
             long t = System.currentTimeMillis();
             try {
                 setStage("Alpha Matting 精修中（效果最好，腐蚀 40 优先）…");
@@ -1501,7 +1733,7 @@ public class MainActivity extends Activity {
         int[] srcPx = new int[w * h];
         src.getPixels(srcPx, 0, w, 0, 0, w, h);
         int[] outPx;
-        if (alphaMatted || deconSw.isChecked()) {
+        if (alphaMatted || deconOn) {
             outPx = EdgeRefine.decontaminate(srcPx, w, h, alpha);
             // 去色校验：前景区亮度被整体抬高 >60 视为发散发白，回退原图 RGB
             double bOrig = 0, bDec = 0; long cnt = 0;
@@ -1611,10 +1843,11 @@ public class MainActivity extends Activity {
         }
     }
     private void refreshPreview() {
+        if (preview == null) return; // 主页无预览（设置后台切换开关时）
         if (viewIndex == 1) {
             preview.setBackgroundColor(cSurfaceCard);
             if (original != null) preview.setImageBitmap(original);
-        } else if (onlyMaskSw != null && onlyMaskSw.isChecked() && maskBmp != null) {
+        } else if (onlyMaskOn && maskBmp != null) {
             preview.setBackgroundColor(Color.BLACK);
             preview.setImageBitmap(maskBmp);
         } else if (cutout != null) {
@@ -1674,7 +1907,7 @@ public class MainActivity extends Activity {
     }
     private void saveCurrent() {
         final Bitmap cut = cutout, mask = maskBmp;
-        final boolean onlyMask = onlyMaskSw.isChecked();
+        final boolean onlyMask = onlyMaskOn;
         final int color = bgColor();
         if (cut == null) { toast("先选图抠图，再保存"); return; }
         if (onlyMask && mask != null) { savePngSnapshot(mask, "mask", "蒙版"); return; }

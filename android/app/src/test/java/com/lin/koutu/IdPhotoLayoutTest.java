@@ -9,12 +9,16 @@ public class IdPhotoLayoutTest {
         assertEquals(413, IdPhotoLayout.SIZES[2].w); assertEquals(531, IdPhotoLayout.SIZES[2].h);
         assertEquals(358, IdPhotoLayout.SIZES[3].w); assertEquals(441, IdPhotoLayout.SIZES[3].h);
         assertEquals(390, IdPhotoLayout.SIZES[4].w); assertEquals(567, IdPhotoLayout.SIZES[4].h);
-        assertEquals(5, IdPhotoLayout.SIZES.length); // 同尺寸合并去重：身份证/社保卡、护照/港澳通行证各一项
+        assertEquals(260, IdPhotoLayout.SIZES[5].w); assertEquals(378, IdPhotoLayout.SIZES[5].h);
+        assertEquals(6, IdPhotoLayout.SIZES.length); // 同尺寸合并去重：身份证/社保卡、护照/港澳通行证各一项
         java.util.Set<String> seen = new java.util.HashSet<>();
         for (IdPhotoLayout.Size sz : IdPhotoLayout.SIZES)
             assertTrue("尺寸重复: " + sz.label, seen.add(sz.w + "x" + sz.h));
         assertTrue(IdPhotoLayout.SIZES[3].label.contains("身份证/社保卡"));
         assertTrue(IdPhotoLayout.SIZES[4].label.contains("护照/港澳通行证"));
+        assertTrue(IdPhotoLayout.SIZES[5].label.contains("驾驶证"));
+        assertEquals(3, IdPhotoLayout.ID_CARD_INDEX);
+        assertEquals(5, IdPhotoLayout.DRIVING_INDEX);
         assertEquals(1800, IdPhotoLayout.SHEET_W); assertEquals(1200, IdPhotoLayout.SHEET_H);
     }
     @Test public void cropAspectAndInside() {

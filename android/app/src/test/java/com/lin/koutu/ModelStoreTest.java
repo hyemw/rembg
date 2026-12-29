@@ -34,7 +34,7 @@ public class ModelStoreTest {
         assertNull("未下载遗留 silueta 不列出", find(list, "silueta"));
         assertNull(find(list, "u2net_human_seg"));
         assertFalse(find(list, "birefnet-general").installed);
-        assertEquals(3 + 3 + 1, list.size());
+        assertEquals(3 + 2 + 1, list.size()); // 分割3+边缘2+已下载遗留u2net
     }
 
     @Test public void deleteRemovesFileAndPartAndVerifies() throws Exception {
@@ -83,25 +83,24 @@ public class ModelStoreTest {
         assertEquals(1024L * 100, ModelStore.totalInstalledBytes(newDir, oldDir));
     }
     @Test public void vitVariantsCatalog() {
-        assertEquals(3, ModelStore.VIT_VARIANTS.length);
+        assertEquals(2, ModelStore.VIT_VARIANTS.length); // v3.0.0 边缘只留两个 distinctions
         assertEquals("small-distinctions-646", ModelStore.VIT_VARIANTS[0].variant);
         assertEquals(114423212L, ModelStore.VIT_VARIANTS[0].sizeBytes);
-        // 主界面边缘处理区顺序：平时默认 / 证件照 / 商品物体
+        // 设置后台边缘区顺序：平时默认 / 证件照（composition 已移除）
         assertEquals("base-distinctions-646", ModelStore.VIT_VARIANTS[1].variant);
         assertEquals("平时默认", ModelStore.VIT_VARIANTS[0].desc);
         assertEquals("证件照", ModelStore.VIT_VARIANTS[1].desc);
-        assertEquals("small-composition-1k", ModelStore.VIT_VARIANTS[2].variant);
-        assertEquals("商品物体", ModelStore.VIT_VARIANTS[2].desc);
         assertEquals(397910545L, ModelStore.VIT_VARIANTS[1].sizeBytes);
-        assertEquals(114423212L, ModelStore.VIT_VARIANTS[2].sizeBytes);
         assertEquals("109 MB", ModelStore.VIT_VARIANTS[0].sizeText());
         assertEquals("379 MB", ModelStore.VIT_VARIANTS[1].sizeText());
         assertEquals("small-distinctions-646",
             ModelStore.vitVariant("base-composition-1k").variant); // 已移除自动切默认
-        assertFalse(ModelStore.isVitFile("vitmatte-base-composition-1k.onnx"));
+        assertTrue(ModelStore.isVitFile("vitmatte-base-composition-1k.onnx")); // 遗留文件仍识别为边缘模型可删
         assertTrue(ModelStore.VIT_VARIANTS[1].url().endsWith("vitmatte-base-distinctions-646.onnx"));
         assertEquals("small-distinctions-646", ModelStore.vitVariant("bogus").variant);
         assertTrue(ModelStore.isVitFile("vitmatte-small-composition-1k.onnx"));
+        assertEquals("small-distinctions-646",
+            ModelStore.vitVariant("small-composition-1k").variant); // 原选 composition 迁回默认
         assertFalse(ModelStore.isVitFile("isnet-general-use.onnx"));
     }
 

@@ -39,7 +39,7 @@ public final class ModelStore {
     public static final long VIT_SIZE = 114423212L;
     public static final long VIT_BASE_SIZE = 397910545L;
 
-    /** ViTMatte 边缘模型 3 个 checkpoint（base-composition-1k 已移除，见 catalog 遗留项）（rembg 上游 matting.py，2026-12-29 HEAD 实测大小）。 */
+    /** ViTMatte 边缘模型只留 2 个 distinctions（composition 已移除，见 catalog 遗留项可删）（rembg 上游 matting.py，2026-12-29 HEAD 实测大小）。 */
     public static final class VitVariant {
         public final String variant, label, desc;
         public final long sizeBytes;
@@ -58,8 +58,6 @@ public final class ModelStore {
             "平时默认", VIT_SIZE),
         new VitVariant("base-distinctions-646", "base-distinctions-646",
             "证件照", VIT_BASE_SIZE),
-        new VitVariant("small-composition-1k", "small-composition-1k",
-            "商品物体", VIT_SIZE),
     };
     public static VitVariant vitVariant(String variant) {
         for (VitVariant v : VIT_VARIANTS) if (v.variant.equals(variant)) return v;
@@ -70,8 +68,7 @@ public final class ModelStore {
         return sameAlphaSrc && cachedVariant != null && cachedVariant.equals(currentVariant);
     }
     public static boolean isVitFile(String fileName) {
-        for (VitVariant v : VIT_VARIANTS) if (v.fileName().equals(fileName)) return true;
-        return false;
+        return fileName != null && fileName.startsWith("vitmatte-"); // 含已移除的 composition 遗留
     }
 
     /** SAF documentId（如 primary:Download/Lin抠图/models）转可读路径；非主存储返回原样。 */
@@ -112,6 +109,8 @@ public final class ModelStore {
             out.add(new Entry(m.id, m.label, m.fileName(), m.sizeBytes, true, false));
         for (VitVariant v : VIT_VARIANTS)
             out.add(new Entry(v.id(), "ViTMatte " + v.label, v.fileName(), v.sizeBytes, false, false));
+        out.add(new Entry("vitmatte-small-composition-1k", "ViTMatte small-composition-1k（旧）",
+            "vitmatte-small-composition-1k.onnx", VIT_SIZE, false, true));
         out.add(new Entry("vitmatte-base-composition-1k", "ViTMatte base-composition-1k（旧）",
             "vitmatte-base-composition-1k.onnx", VIT_BASE_SIZE, false, true));
         out.add(new Entry("u2net", "u2net（旧）", "u2net.onnx", 175997641L, false, true));

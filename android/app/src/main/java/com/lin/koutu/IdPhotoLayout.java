@@ -13,8 +13,10 @@ public final class IdPhotoLayout {
         new Size("小二寸 413×531（35×45mm，护照/签证常用）", 413, 531),
         new Size("身份证/社保卡 358×441（26×32mm，建议白底）", 358, 441),
         new Size("护照/港澳通行证 390×567（33×48mm）", 390, 567),
+        new Size("驾驶证 260×378（22×32mm，建议白底）", 260, 378),
     };
     public static final int ID_CARD_INDEX = 3; // 身份证/社保卡，选中时默认白底（可改）
+    public static final int DRIVING_INDEX = 5; // 驾驶证，选中时默认白底（可改）
     public static final int SHEET_W = 1800, SHEET_H = 1200; // 6寸 300dpi
 
     /**
