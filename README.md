@@ -1,3 +1,42 @@
+# 红白蓝证件照（Android App）
+
+> **离线 AI 证件照：抠图 · 换红白蓝底 · 出证件照，图片不上传。**
+
+这是基于 [rembg](https://github.com/danielgatis/rembg) 模型生态做的安卓 App，专为日常证件照场景设计：打开先选用途，不用懂模型。
+
+## 功能
+
+- **用途菜单主页**：证件照 / 换底色 / 抠图透明底 / 6寸排版打印
+- **常用用途一键预选**：身份证/社保卡、驾驶证、简历照片、护照/港澳通行证、一寸、二寸、小二寸，点选自动带尺寸和推荐底色
+- **换底色**：透明 / 白 / 蓝（证件照蓝）/ 红，即时预览，PNG 保存到相册
+- **证件照裁切**：人脸定位自动裁切（头部占比、头顶留白按规范），预览所见即所得，可拖动/双指微调，输出像素精确等于选定尺寸
+- **6寸排版**：裁切好的证件照自动排版打印
+- **模型后台管理**：消费者页面零模型干涉，模型与边缘参数收在设置里
+
+## 模型
+
+- 主分割模型：**BiRefNet-Lite**（默认）/ BiRefNet（最高品质）
+- 边缘精修：**ViTMatte** small-distinctions-646（平时默认）/ base-distinctions-646（证件照）
+- 另有 Alpha Matting 闭式抠图精修、去边缘色污染
+- 模型**按需下载**（勾选才下载），下载后完全离线运行；已安装模型可在 App 内查看和删除，也可手动放入
+
+## 下载与源码
+
+- 下载 APK：[Releases](https://github.com/hyemw/rembg/releases)
+- App 源码：[`android/`](android/)
+- 系统要求：arm64-v8a，Android 13+
+- 当前版本：**v3.5.0**（人脸定位裁切版；ML Kit 方案经真机对比效果不如系统 FaceDetector，已回退）
+
+> 安装提示“不安全”是自签名 App 的正常提示（未上架商店、无签名信誉），点“继续安装”即可。
+
+---
+
+# 上游项目 rembg（致谢）
+
+本仓库 fork 自 [danielgatis/rembg](https://github.com/danielgatis/rembg)，安卓 App 使用的模型与抠图方法来自该项目及 BiRefNet、ViTMatte、PyMatting 等开源工作。以下为上游 rembg 原介绍。
+
+---
+
 <p align="center">
   <img src="logo.png" alt="Rembg Logo" width="600" />
 </p>
