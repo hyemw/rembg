@@ -8,6 +8,7 @@
 - 背景：透明 / 白 / 蓝 / 红，PNG 保存到相册
 - 证件照尺寸：一寸 295×413、二寸 413×579、小二寸 413×531、身份证/社保卡 358×441、驾驶证 260×378、护照/港澳通行证 390×567，6寸排版 1800×1200
 - 模型按需下载（勾选才下载）：BiRefNet-Lite（默认）/ BiRefNet；边缘精修 ViTMatte small-distinctions-646（平时默认）/ base-distinctions-646（证件照），另有 Alpha Matting、去边缘色污染、蒙版后处理（默认关）
+- 人脸定位裁切（系统 FaceDetector，离线）：头部占画面 65%、头顶留白 10%，预览即最终证件照，可拖动/双指微调，输出像素精确等于选定尺寸
 - 默认组合：BiRefNet-Lite + ViTMatte small-distinctions-646 + 去色开 + 后处理关
 
 ## 构建
@@ -15,6 +16,8 @@ Android 13+，arm64-v8a。JDK 17 + Android SDK 35，`./gradlew assembleRelease`�
 签名需自备 keystore，并设置环境变量 `KEYSTORE_PASSWORD` / `KEY_PASSWORD`（keystore 文件不随仓库提供）。
 
 ## 版本
+- v3.5.0：人脸定位裁切正式版（系统 FaceDetector 方案，预览所见即所得）
+- v3.3.0：证件照裁切修复，大图真正按选定尺寸裁切
 - v3.2.0：常用用途网格（身份证/驾驶证/简历/护照港澳/一寸/二寸/小二寸）+ 驾驶证尺寸
 - v3.1.0：品牌区与红白蓝示例图、证件照大卡、字体裁切修复
 - v3.0.0：改名「红白蓝证件照」，用途菜单主页，模型设置收进后台，边缘模型只留两个

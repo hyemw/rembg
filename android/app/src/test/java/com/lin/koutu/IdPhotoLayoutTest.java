@@ -31,6 +31,23 @@ public class IdPhotoLayoutTest {
         // 人物水平居中（裁切中心接近人物中心 500）
         assertEquals(500, c[0] + c[2] / 2, 30);
     }
+    @Test public void faceCropLargeImage() {
+        // 4000x3000大图，人脸眼距200、眼线(2000,900)：头高580，裁高892，头部占65%，头顶留白10%
+        int[] c=IdPhotoLayout.computeCropFace(4000,3000,2000,900,200,295,413);
+        assertEquals(892,c[3],3); assertEquals(295.0/413,(double)c[2]/c[3],0.01);
+        double headTop=900-1.35*200; assertEquals(0.10,(headTop-c[1])/(double)c[3],0.02);
+        assertEquals(2000,c[0]+c[2]/2,3);
+        assertTrue(c[2]<4000/4); // 大图真裁切，不是整图
+    }
+    @Test public void normCropFallbackAndSmall() {
+        int[] c=IdPhotoLayout.computeCropNorm(4000,3000,1600,600,800,1800,358,441);
+        assertTrue(c[3]<3000); assertEquals(358.0/441,(double)c[2]/c[3],0.01);
+        assertTrue(c[0]>=0&&c[1]>=0&&c[0]+c[2]<=4000&&c[1]+c[3]<=3000);
+        int[] s=IdPhotoLayout.computeCropFace(600,800,300,300,60,295,413);
+        assertTrue(s[0]>=0&&s[1]>=0&&s[0]+s[2]<=600&&s[1]+s[3]<=800);
+        int[] m=IdPhotoLayout.cropFromCenter(4000,3000,2000,1200,900,295,413);
+        assertEquals(900,m[3]); assertEquals(295.0/413,(double)m[2]/m[3],0.01);
+    }
     @Test public void gridCounts() {
         int[] g1 = IdPhotoLayout.grid(295, 413);
         assertTrue(g1[2] >= 8); // 一寸6寸至少8张

@@ -16,6 +16,9 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.graphics.PointF;
+import android.media.FaceDetector;
+import android.view.MotionEvent;
 import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.GradientDrawable;
@@ -64,6 +67,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
+ * v3.5.0：回退 ML Kit（真机效果不如 v3.3.0），恢复系统 FaceDetector 裁切，versionCode 24 可覆盖 v3.4.1。
+ * v3.3.0：证件照真裁切——FaceDetector定位人脸按规范裁（头占65%/头顶留白10%），
+ * 预览即最终证件照，拖动/双指缩放微调；无脸回退alpha规范裁。旧版预览不裁、按全身85%裁头部太小。
  * v3.2.0：主页证件照大卡下加「常用用途」网格（身份证/驾驶证/简历/护照港澳 +
  * 一寸/二寸/小二寸），点入预选尺寸与推荐底色；制作页尺寸加驾驶证 260×378，
  * 共 6 个两行等宽 3+3。
@@ -122,6 +128,7 @@ public class MainActivity extends Activity {
     private ImageView preview;
     private Bitmap original, cutout, maskBmp;
     private int[] baseAlpha, finalAlpha, alphaBox;
+    private double faceMidX=-1,faceMidY,faceEyeDist; private boolean manualCrop; private double manCx,manCy,manCropH;
     private int[] postAlphaCache; private int[] postAlphaSrc;
     private int[] vitAlphaCache; private int[] vitAlphaSrc; private String vitAlphaVariant;
     private TextView vitNote; private LinearLayout vitListMain;
@@ -624,6 +631,31 @@ public class MainActivity extends Activity {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         ivlp.setMargins(0, dp(12), 0, dp(12)); preview.setLayoutParams(ivlp);
         prevCard.addView(preview);
+        preview.setOnTouchListener(new View.OnTouchListener(){
+            float lx,ly,ld; boolean pinch;
+            public boolean onTouch(View v,MotionEvent e){
+                if(!((mode==0||mode==3)&&cutout!=null&&alphaBox!=null)) return false;
+                v.getParent().requestDisallowInterceptTouchEvent(true);
+                if(e.getActionMasked()==MotionEvent.ACTION_DOWN){lx=e.getX();ly=e.getY();pinch=false;}
+                else if(e.getActionMasked()==MotionEvent.ACTION_POINTER_DOWN&&e.getPointerCount()==2){
+                    pinch=true; ld=(float)Math.hypot(e.getX(0)-e.getX(1),e.getY(0)-e.getY(1));}
+                else if(e.getActionMasked()==MotionEvent.ACTION_MOVE){
+                    IdPhotoLayout.Size sz=IdPhotoLayout.SIZES[idIndex];
+                    int[] c=currentCrop(sz);
+                    if(!manualCrop){manualCrop=true;manCx=c[0]+c[2]/2.0;manCy=c[1]+c[3]/2.0;manCropH=c[3];}
+                    double scale=(double)c[3]/Math.max(1,v.getHeight());
+                    if(pinch&&e.getPointerCount()==2){
+                        float d=(float)Math.hypot(e.getX(0)-e.getX(1),e.getY(0)-e.getY(1));
+                        if(ld>0&&d>0) manCropH=Math.max(80,Math.min(cutout.getHeight(),manCropH*ld/d));
+                        ld=d;
+                    }else{
+                        manCx-=(e.getX()-lx)*scale; manCy-=(e.getY()-ly)*scale; lx=e.getX(); ly=e.getY();
+                    }
+                    refreshPreview();
+                }
+                return true;
+            }
+        });
         viewChips = new Button[]{chip("抠图"), chip("原图")};
         for (int i = 0; i < viewChips.length; i++) {
             final int idx = i;
@@ -652,14 +684,14 @@ public class MainActivity extends Activity {
         if (mode == 0 || mode == 3) {
             LinearLayout idCard = card();
             idCard.addView(cardTitle("证件照尺寸"));
-            idCard.addView(note("自动居中裁切 · 同尺寸已合并"));
+            idCard.addView(note("自动按人脸规范裁切 · 预览可拖动/双指缩放微调"));
             idChips = new Button[IdPhotoLayout.SIZES.length];
             for (int i = 0; i < idChips.length; i++) {
                 String[] idShort = {"一寸", "二寸", "小二寸", "身份证/社保卡", "护照/港澳", "驾驶证"};
                 idChips[i] = chip(idShort[i] + "\n" + IdPhotoLayout.SIZES[i].w + "×" + IdPhotoLayout.SIZES[i].h);
                 final int idx = i;
                 idChips[i].setOnClickListener(v -> {
-                    idIndex = idx; styleChips(idChips, idx);
+                    idIndex = idx; manualCrop=false; styleChips(idChips, idx); refreshPreview();
                     if (idx == IdPhotoLayout.ID_CARD_INDEX || idx == IdPhotoLayout.DRIVING_INDEX) {
                         bgIndex = 1; styleChips(bgChips, 1); refreshPreview();
                         setStatus(idShort[idx] + "建议白底，已自动选白色（可改）。");
@@ -1516,7 +1548,7 @@ public class MainActivity extends Activity {
                     if (!mx.isIdentity()) bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.getWidth(), bmp.getHeight(), mx, true);
                 } catch (Exception ignored) {}
                 if (gen != workGen.get()) return;
-                original = bmp; cutout = null; baseAlpha = null; finalAlpha = null; maskBmp = null;
+                original = bmp; manualCrop=false; faceMidX=-1; cutout = null; baseAlpha = null; finalAlpha = null; maskBmp = null;
                 postAlphaSrc = null; vitAlphaSrc = null; originalUri = uri;
                 ui.post(this::refreshPreview);
                 runCutout();
@@ -1547,7 +1579,7 @@ public class MainActivity extends Activity {
             Bitmap bmp = (Bitmap) data.getExtras().get("data");
             if (bmp != null) {
                 workGen.incrementAndGet();
-                original = bmp; cutout = null; baseAlpha = null; finalAlpha = null; maskBmp = null;
+                original = bmp; manualCrop=false; faceMidX=-1; cutout = null; baseAlpha = null; finalAlpha = null; maskBmp = null;
                 postAlphaSrc = null; vitAlphaSrc = null; originalUri = null;
                 refreshPreview(); runCutout();
             }
@@ -1757,9 +1789,40 @@ public class MainActivity extends Activity {
         for (int i = 0; i < mPx.length; i++) mPx[i] = Color.rgb(alpha[i], alpha[i], alpha[i]);
         maskBmp = Bitmap.createBitmap(mPx, w, h, Bitmap.Config.ARGB_8888);
         alphaBox = computeAlphaBox(alpha, w, h);
+        detectFace(src);
         return note.toString();
     }
 
+    private void detectFace(Bitmap src){
+        faceMidX=-1;
+        try{
+            int w=src.getWidth()&~1, h=src.getHeight()&~1;
+            Bitmap rgb=Bitmap.createBitmap(w,h,Bitmap.Config.RGB_565);
+            new Canvas(rgb).drawBitmap(src,0,0,null);
+            FaceDetector.Face[] faces=new FaceDetector.Face[1];
+            int n=new FaceDetector(w,h,1).findFaces(rgb,faces);
+            if(n>0 && faces[0].confidence()>0.3f){
+                PointF mid=new PointF(); faces[0].getMidPoint(mid);
+                faceMidX=mid.x; faceMidY=mid.y; faceEyeDist=faces[0].eyesDistance();
+            }
+            rgb.recycle();
+        }catch(Throwable ignored){}
+    }
+    private int[] currentCrop(IdPhotoLayout.Size sz){
+        int W=cutout.getWidth(), H=cutout.getHeight();
+        if(manualCrop) return IdPhotoLayout.cropFromCenter(W,H,manCx,manCy,manCropH,sz.w,sz.h);
+        if(faceMidX>=0 && faceEyeDist>0) return IdPhotoLayout.computeCropFace(W,H,faceMidX,faceMidY,faceEyeDist,sz.w,sz.h);
+        int[] b=alphaBox;
+        return IdPhotoLayout.computeCropNorm(W,H,b[0],b[1],b[2],b[3],sz.w,sz.h);
+    }
+    private Bitmap idPreviewBitmap(){
+        IdPhotoLayout.Size sz=IdPhotoLayout.SIZES[idIndex];
+        int[] c=currentCrop(sz);
+        Bitmap cropped=Bitmap.createBitmap(cutout,c[0],c[1],c[2],c[3]);
+        Bitmap scaled=Bitmap.createScaledBitmap(cropped,sz.w,sz.h,true);
+        int color=bgColor()==Color.TRANSPARENT?Color.WHITE:bgColor();
+        return composite(scaled,color);
+    }
     private void applyPipeline() {
         if (original == null || baseAlpha == null) return;
         final int gen = workGen.incrementAndGet();
@@ -1850,6 +1913,9 @@ public class MainActivity extends Activity {
         } else if (onlyMaskOn && maskBmp != null) {
             preview.setBackgroundColor(Color.BLACK);
             preview.setImageBitmap(maskBmp);
+        } else if (cutout != null && (mode==0||mode==3) && alphaBox!=null) {
+            preview.setBackgroundColor(cSurfaceCard);
+            preview.setImageBitmap(idPreviewBitmap());
         } else if (cutout != null) {
             if (bgIndex == 0) preview.setBackground(checkerboard());
             else preview.setBackgroundColor(bgColor());
@@ -1949,8 +2015,7 @@ public class MainActivity extends Activity {
         setStage(sheet ? "生成 6 寸排版中…" : "生成证件照中…");
         workExec.execute(() -> {
             try {
-                int[] crop = IdPhotoLayout.computeCrop(cut.getWidth(), cut.getHeight(),
-                    box[0], box[1], box[2], box[3], sz.w, sz.h);
+                int[] crop = currentCrop(sz);
                 Bitmap cropped = Bitmap.createBitmap(cut, crop[0], crop[1], crop[2], crop[3]);
                 Bitmap scaled = Bitmap.createScaledBitmap(cropped, sz.w, sz.h, true);
                 Bitmap single = composite(scaled, color);
