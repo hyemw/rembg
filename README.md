@@ -1,6 +1,8 @@
 <p align="center">
-  <img src="docs/assets/banner.svg" alt="红白蓝证件照 — 离线 AI 证件照 Android App" width="880">
+  <img src="android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png" alt="红白蓝证件照 App 图标" width="128">
 </p>
+
+<h1 align="center">红白蓝证件照</h1>
 
 <p align="center">
   <strong>离线 AI 证件照：抠图 · 换红白蓝底 · 出证件照，图片不上传。</strong>
